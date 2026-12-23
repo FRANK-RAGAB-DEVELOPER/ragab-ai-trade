@@ -111,3 +111,55 @@ async def test_ai_market_driven_paper_trade():
         )
 
         await db.commit()
+
+async def test_low_confidence_automation_skips_order_execution(monkeypatch):
+    from types import SimpleNamespace
+    import app.services.ai_trading as ai_trading
+
+    analysis = SimpleNamespace(
+        signal="BUY",
+        confidence=0.40,
+        reason="Weak market confirmation",
+        rsi=52.0,
+        trend="UP",
+    )
+
+    monkeypatch.setattr(
+        ai_trading,
+        "analyze_market_history",
+        lambda **kwargs: analysis,
+    )
+
+    async def unexpected_execution(**kwargs):
+        raise AssertionError(
+            "Low-confidence analysis must not execute an order"
+        )
+
+    monkeypatch.setattr(
+        ai_trading,
+        "_execute_ai_analysis",
+        unexpected_execution,
+    )
+
+    class FakeProvider:
+        async def get_price(self, symbol):
+            return SimpleNamespace(mid=Decimal("3396"))
+
+        def get_price_history(self, symbol):
+            return []
+
+    result = await run_ai_market_driven_paper_trade(
+        db=None,
+        account=None,
+        provider=FakeProvider(),
+        symbol="XAUUSD",
+        timeframe="M5",
+        period=3,
+        min_confidence=0.55,
+    )
+
+    assert result.signal == "BUY"
+    assert result.confidence == 0.40
+    assert result.status == "low_confidence"
+    assert result.order_id is None
+    assert "below automation threshold" in result.reason

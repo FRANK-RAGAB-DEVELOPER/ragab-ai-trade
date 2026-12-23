@@ -138,6 +138,7 @@ class AutomationEngine:
                     symbol=job.symbol,
                     timeframe=job.timeframe,
                     period=job.period,
+                    min_confidence=self.min_confidence,
                 )
 
                 job.run_count += 1
