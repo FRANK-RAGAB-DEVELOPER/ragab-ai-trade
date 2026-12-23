@@ -1,13 +1,15 @@
+import hmac
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies import get_current_user
 from app.db.session import get_db
+from app.core.config import settings
 from app.models.trading_account import TradingAccount
 from app.models.user import User
 from app.services.ai_trading import (
@@ -103,7 +105,25 @@ async def run_automation(
 async def set_market_price(
     payload: MarketPriceRequest,
     request: Request,
+    market_data_key: str | None = Header(default=None, alias="X-Market-Data-Key"),
 ):
+    configured_key = settings.market_data_ingest_key
+
+    if not configured_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Market-data ingestion is not configured",
+        )
+
+    if not market_data_key or not hmac.compare_digest(
+        market_data_key,
+        configured_key,
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid market-data ingestion key",
+        )
+
     provider = request.app.state.paper_market_data
 
     provider.set_price(
@@ -124,8 +144,25 @@ async def set_market_price(
 async def get_market_signal(
     payload: MarketDrivenAutomationRequest,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    result = await db.execute(
+        select(TradingAccount).where(
+            TradingAccount.id == payload.trading_account_id,
+            TradingAccount.user_id == current_user.id,
+            TradingAccount.is_active.is_(True),
+            TradingAccount.mode == "paper",
+        )
+    )
+    account = result.scalar_one_or_none()
+
+    if not account:
+        raise HTTPException(
+            status_code=404,
+            detail="Paper trading account not found",
+        )
+
     provider = request.app.state.paper_market_data
 
     try:
@@ -233,25 +270,69 @@ async def start_automation_job(
     return {"status": "started", "job_key": key}
 
 
+async def _get_owned_job(
+    job_key: str,
+    engine: AutomationEngine,
+    db: AsyncSession,
+    current_user: User,
+):
+    job = engine.jobs.get(job_key)
+
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    result = await db.execute(
+        select(TradingAccount.id).where(
+            TradingAccount.id == job.trading_account_id,
+            TradingAccount.user_id == current_user.id,
+        )
+    )
+    account_id = result.scalar_one_or_none()
+
+    if account_id is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    return job
+
+
 @router.get("/jobs")
 async def list_automation_jobs(
     request: Request,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    result = await db.execute(
+        select(TradingAccount.id).where(
+            TradingAccount.user_id == current_user.id,
+        )
+    )
+    owned_account_ids = {str(account_id) for account_id in result.scalars().all()}
+
     engine: AutomationEngine = request.app.state.automation_engine
-    return {"jobs": engine.list_jobs()}
+
+    jobs = [
+        job for job in engine.list_jobs()
+        if str(job["trading_account_id"]) in owned_account_ids
+    ]
+
+    return {"jobs": jobs}
 
 
 @router.post("/jobs/{job_key}/stop")
 async def stop_automation_job(
     job_key: str,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     engine: AutomationEngine = request.app.state.automation_engine
+
+    await _get_owned_job(job_key, engine, db, current_user)
+
     ok = engine.disable_job(job_key)
     if not ok:
         raise HTTPException(status_code=404, detail="Job not found")
+
     return {"status": "stopped", "job_key": job_key}
 
 
@@ -259,12 +340,17 @@ async def stop_automation_job(
 async def enable_automation_job(
     job_key: str,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     engine: AutomationEngine = request.app.state.automation_engine
+
+    await _get_owned_job(job_key, engine, db, current_user)
+
     ok = engine.enable_job(job_key)
     if not ok:
         raise HTTPException(status_code=404, detail="Job not found")
+
     return {"status": "enabled", "job_key": job_key}
 
 
@@ -272,10 +358,15 @@ async def enable_automation_job(
 async def delete_automation_job(
     job_key: str,
     request: Request,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     engine: AutomationEngine = request.app.state.automation_engine
+
+    await _get_owned_job(job_key, engine, db, current_user)
+
     ok = engine.remove_job(job_key)
     if not ok:
         raise HTTPException(status_code=404, detail="Job not found")
+
     return {"status": "deleted", "job_key": job_key}

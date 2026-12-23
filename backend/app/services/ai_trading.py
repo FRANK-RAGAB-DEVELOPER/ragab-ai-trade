@@ -183,6 +183,7 @@ async def run_ai_market_driven_paper_trade(
     period: int = 20,
     quantity: Decimal | None = None,
     stop_loss: Decimal | None = None,
+    min_confidence: float | None = None,
 ) -> AutomationResult:
     price = await provider.get_price(symbol)
     history = provider.get_price_history(symbol)
@@ -193,6 +194,23 @@ async def run_ai_market_driven_paper_trade(
         prices=history,
         period=period,
     )
+
+    if (
+        min_confidence is not None
+        and analysis.confidence < min_confidence
+    ):
+        return AutomationResult(
+            signal=analysis.signal,
+            confidence=analysis.confidence,
+            reason=(
+                f"{analysis.reason} | Confidence below automation "
+                f"threshold ({min_confidence:.2f})"
+            ),
+            order_id=None,
+            status="low_confidence",
+            rsi=analysis.rsi,
+            trend=analysis.trend,
+        )
 
     return await _execute_ai_analysis(
         db=db,
