@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 nohup.out
 uvicorn.log
+.claude/settings.local.json

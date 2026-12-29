@@ -8,17 +8,28 @@ from app.api.v1.router import api_router
 from app.db.session import AsyncSessionLocal
 from app.services.paper_market_data import PaperMarketDataProvider
 from app.services.automation_engine import AutomationEngine
+from app.services.candle_provider_factory import create_twelve_data_provider
+from app.web import web_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
     paper_provider = PaperMarketDataProvider()
+
+    candle_provider = (
+        create_twelve_data_provider()
+        if settings.twelve_data_api_key
+        else None
+    )
+
     engine = AutomationEngine(
         session_factory=AsyncSessionLocal,
         paper_market_data=paper_provider,
+        candle_data_provider=candle_provider,
     )
     app.state.paper_market_data = paper_provider
+    app.state.candle_data_provider = candle_provider
     app.state.automation_engine = engine
 
     engine.start()
@@ -61,3 +72,4 @@ async def ready():
 
 
 app.include_router(api_router, prefix=settings.api_v1_prefix)
+app.include_router(web_router)
