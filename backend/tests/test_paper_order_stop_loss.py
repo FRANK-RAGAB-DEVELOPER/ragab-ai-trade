@@ -42,6 +42,7 @@ async def test_paper_order_creates_position_with_stop_loss():
             quantity=Decimal("1"),
             price=Decimal("3400"),
             stop_loss=Decimal("3390"),
+            take_profit=Decimal("3420"),
         )
 
         order = await create_paper_order(
@@ -51,6 +52,7 @@ async def test_paper_order_creates_position_with_stop_loss():
         )
 
         assert order.stop_loss == Decimal("3390")
+        assert order.take_profit == Decimal("3420")
 
         position_result = await db.execute(
             select(Position).where(
@@ -61,6 +63,7 @@ async def test_paper_order_creates_position_with_stop_loss():
         position = position_result.scalar_one()
 
         assert position.stop_loss == Decimal("3390")
+        assert position.take_profit == Decimal("3420")
 
         await db.rollback()
 

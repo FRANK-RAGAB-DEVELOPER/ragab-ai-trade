@@ -54,6 +54,7 @@ async def create_paper_order(
             quantity=payload.quantity,
             price=payload.price,
             stop_loss=payload.stop_loss,
+            take_profit=payload.take_profit,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
