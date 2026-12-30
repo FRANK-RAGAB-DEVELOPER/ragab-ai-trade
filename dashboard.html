@@ -101,9 +101,147 @@
       overflow-y: auto;
       color: #a5b4c8;
     }
+
+    /* MATRIX INTERFACE */
+    :root {
+      --bg: #020804;
+      --card: rgba(3, 18, 9, .91);
+      --border: #14532d;
+      --text: #d1fae5;
+      --muted: #6b9b7c;
+      --accent: #00e676;
+      --green: #00ff66;
+      --red: #ff4757;
+      --yellow: #eab308;
+    }
+
+    html { min-height: 100%; background: #020804; }
+    body {
+      position: relative;
+      background: #020804;
+      color: #d1fae5;
+      font-family: "Courier New", monospace;
+    }
+    #matrixRain {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+      opacity: .30;
+    }
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 1200px;
+    }
+    h1 {
+      color: #39ff88;
+      font-size: clamp(1.5rem, 5vw, 2.2rem);
+      letter-spacing: 2px;
+      text-shadow: 0 0 8px #00ff66, 0 0 24px #00aa44;
+    }
+    .subtitle {
+      color: #7ee7a4;
+      letter-spacing: 1px;
+    }
+    .card {
+      background: rgba(2, 15, 7, .90);
+      border: 1px solid #146b36;
+      border-radius: 10px;
+      box-shadow: 0 0 14px rgba(0,255,100,.09),
+                  inset 0 0 18px rgba(0,255,100,.025);
+      backdrop-filter: blur(5px);
+    }
+    .card h2 {
+      color: #39ff88;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      font-size: .95rem;
+    }
+    label { color: #86c99b; }
+    input, select {
+      background: #020a05;
+      color: #c8ffda;
+      border: 1px solid #176b39;
+      border-radius: 5px;
+      font-family: inherit;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: #00ff66;
+      box-shadow: 0 0 8px rgba(0,255,100,.3);
+    }
+    button {
+      background: #087a36;
+      color: #effff4;
+      border: 1px solid #26ff78;
+      border-radius: 5px;
+      font-family: inherit;
+      box-shadow: 0 0 9px rgba(0,255,100,.15);
+    }
+    button:hover {
+      background: #0b9b46;
+      box-shadow: 0 0 14px rgba(0,255,100,.35);
+    }
+    button.secondary {
+      background: transparent;
+      color: #80ffad;
+      border: 1px solid #168347;
+    }
+    button.danger {
+      background: #761b25;
+      border-color: #ff4757;
+    }
+    .pill {
+      background: rgba(2,18,8,.92);
+      border: 1px solid #176b39;
+      color: #b7f7ca;
+    }
+    .pill.ok { border-color: #00ff66; color: #6dff9e; }
+    .pill.warn { border-color: #eab308; }
+    th { color: #70c98d; }
+    td, th { border-bottom-color: #17472a; }
+    .badge.buy {
+      background: rgba(0,255,100,.13);
+      color: #39ff88;
+    }
+    .badge.sell {
+      background: rgba(255,71,87,.13);
+      color: #ff6572;
+    }
+    .badge.hold {
+      background: rgba(234,179,8,.13);
+      color: #facc15;
+    }
+    #log {
+      background: rgba(0,8,3,.96);
+      border: 1px solid #104b27;
+      color: #75e99b;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .note { color: #78a98a; }
+    .full { min-width: 0; }
+    .card.full { overflow-x: auto; }
+    table { min-width: 650px; }
+    #signalResult {
+      color: #c8ffda;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 600px) {
+      body { padding: 12px; }
+      .card { padding: 15px; }
+      .status-bar { gap: 8px; }
+      .pill { padding: 7px 10px; font-size: .78rem; }
+      button { padding: 9px 12px; }
+    }
+
   </style>
 </head>
 <body>
+  <canvas id="matrixRain" aria-hidden="true"></canvas>
   <div class="container">
     <h1>RAGAB AI Trade</h1>
     <p class="subtitle">Personal Automation Control · Paper Trading Only</p>
@@ -183,12 +321,65 @@
   </div>
 
   <script>
-    const API = "http://localhost:8000/api/v1";
+
+    // Decorative Matrix rain only. It does not interact with trading logic.
+    (() => {
+      const canvas = document.getElementById("matrixRain");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      const chars = "アカサタナハマヤラワ012345789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+      const fontSize = 14;
+      let columns = 0;
+      let drops = [];
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(window.innerWidth * dpr);
+        canvas.height = Math.floor(window.innerHeight * dpr);
+        canvas.style.width = window.innerWidth + "px";
+        canvas.style.height = window.innerHeight + "px";
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        columns = Math.ceil(window.innerWidth / fontSize);
+        drops = Array.from({length: columns}, () =>
+          Math.random() * -window.innerHeight / fontSize
+        );
+      }
+
+      function draw() {
+        ctx.fillStyle = "rgba(0, 8, 3, 0.10)";
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+        ctx.font = fontSize + "px monospace";
+
+        for (let i = 0; i < drops.length; i++) {
+          const char = chars[Math.floor(Math.random() * chars.length)];
+          ctx.fillStyle = Math.random() > 0.97 ? "#d7ffe3" : "#00e65c";
+          ctx.fillText(char, i * fontSize, drops[i] * fontSize);
+          if (drops[i] * fontSize > window.innerHeight && Math.random() > 0.975) {
+            drops[i] = 0;
+          }
+          drops[i] += 0.55;
+        }
+        requestAnimationFrame(draw);
+      }
+
+      window.addEventListener("resize", resize);
+      resize();
+      draw();
+    })();
+
+    const API = "/api/v1";
 
     function log(msg) {
       const el = document.getElementById("log");
       const time = new Date().toLocaleTimeString();
-      el.innerHTML = `[${time}] ${msg}<br>` + el.innerHTML;
+      el.textContent = `[${time}] ${String(msg)}\n` + el.textContent;
+    }
+
+    function escapeHTML(value) {
+      return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;",
+        '"': "&quot;", "'": "&#39;"
+      })[char]);
     }
 
     function token() {
@@ -204,7 +395,7 @@
 
     async function refreshHealth() {
       try {
-        const res = await fetch("http://localhost:8000/health");
+        const res = await fetch("/health");
         const data = await res.json();
         const health = document.getElementById("healthPill");
         const engine = document.getElementById("enginePill");
@@ -240,15 +431,15 @@
           const badgeClass = sig === "BUY" ? "buy" : sig === "SELL" ? "sell" : "hold";
           return `
             <tr>
-              <td style="font-size:0.75rem;max-width:180px;overflow:hidden;text-overflow:ellipsis">${j.key}</td>
-              <td>${j.symbol}</td>
-              <td>${j.timeframe}</td>
+              <td style="font-size:0.75rem;max-width:180px;overflow:hidden;text-overflow:ellipsis">${escapeHTML(j.key)}</td>
+              <td>${escapeHTML(j.symbol)}</td>
+              <td>${escapeHTML(j.timeframe)}</td>
               <td>${j.enabled ? "🟢 On" : "⏸ Off"}</td>
-              <td><span class="badge ${badgeClass}">${sig}</span></td>
+              <td><span class="badge ${badgeClass}">${escapeHTML(sig)}</span></td>
               <td>${j.run_count}</td>
               <td class="actions">
-                <button class="secondary" onclick="toggleJob('${j.key}', ${j.enabled})">${j.enabled ? "Stop" : "Enable"}</button>
-                <button class="danger" onclick="deleteJob('${j.key}')">Delete</button>
+                <button type="button" class="secondary" data-action="toggle" data-job-key="${escapeHTML(j.key)}" data-enabled="${j.enabled}">${j.enabled ? "Stop" : "Enable"}</button>
+                <button type="button" class="danger" data-action="delete" data-job-key="${escapeHTML(j.key)}">Delete</button>
               </td>
             </tr>`;
         }).join("");
@@ -336,14 +527,28 @@
           <div><strong>Confidence:</strong> ${(data.confidence * 100).toFixed(1)}%</div>
           <div><strong>RSI:</strong> ${data.rsi?.toFixed(1) ?? "—"}</div>
           <div><strong>Trend:</strong> ${data.trend ?? "—"}</div>
-          <div style="margin-top:8px;color:var(--muted);font-size:0.8rem">${data.reason}</div>
+          <div style="margin-top:8px;color:var(--muted);font-size:0.8rem">${escapeHTML(data.reason)}</div>
         `;
         log(`Signal ${data.signal} @ ${(data.confidence*100).toFixed(0)}% for ${body.symbol}`);
       } catch (e) {
         log("Signal error: " + e.message);
-        document.getElementById("signalResult").innerHTML = `<span style="color:var(--red)">${e.message}</span>`;
+        document.getElementById("signalResult").innerHTML = `<span style="color:var(--red)">${escapeHTML(e.message)}</span>`;
       }
     }
+
+
+    // Safe delegated job controls: job keys are data, never inline JavaScript.
+    document.getElementById("jobsBody").addEventListener("click", event => {
+      const button = event.target.closest("button[data-action]");
+      if (!button || !event.currentTarget.contains(button)) return;
+
+      const key = button.dataset.jobKey;
+      if (button.dataset.action === "toggle") {
+        toggleJob(key, button.dataset.enabled === "true");
+      } else if (button.dataset.action === "delete") {
+        deleteJob(key);
+      }
+    });
 
     // Auto refresh
     refreshHealth();

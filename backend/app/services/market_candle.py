@@ -21,6 +21,16 @@ class MarketCandle:
         if not self.timeframe.strip():
             raise ValueError("timeframe cannot be empty")
 
+        if self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
+            raise ValueError("timestamp must be timezone-aware")
+
+        prices = (self.open, self.high, self.low, self.close)
+        if any(not value.is_finite() for value in prices):
+            raise ValueError("OHLC prices must be finite")
+
+        if self.volume is not None and not self.volume.is_finite():
+            raise ValueError("volume must be finite")
+
         if self.open <= 0:
             raise ValueError("open must be greater than zero")
 

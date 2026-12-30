@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.trading_account import TradingAccount
 from app.services.ai_trading import run_ai_market_driven_paper_trade
+from app.services.timeframes import normalize_timeframe
 
 logger = logging.getLogger("automation_engine")
 
@@ -42,6 +44,7 @@ class AutomationJob:
 class AutomationEngine:
     session_factory: async_sessionmaker[AsyncSession]
     paper_market_data: Any
+    candle_data_provider: Any | None = None
     jobs: dict[str, AutomationJob] = field(default_factory=dict)
     _task: asyncio.Task | None = None
     _running: bool = False
@@ -55,11 +58,40 @@ class AutomationEngine:
         period: int = 20,
         interval_seconds: int = 300,
     ) -> str:
-        key = f"{trading_account_id}:{symbol.upper()}:{timeframe}"
+        if (
+            not isinstance(symbol, str)
+            or not re.fullmatch(r"[A-Z0-9][A-Z0-9._/-]{0,28}[A-Z0-9]", symbol.strip().upper())
+        ):
+            raise ValueError("Invalid symbol")
+
+        if (
+            isinstance(period, bool)
+            or not isinstance(period, int)
+            or not 1 <= period <= 200
+        ):
+            raise ValueError("Period must be an integer between 1 and 200")
+
+        if (
+            isinstance(interval_seconds, bool)
+            or not isinstance(interval_seconds, int)
+            or not 60 <= interval_seconds <= 3600
+        ):
+            raise ValueError("interval_seconds must be an integer between 60 and 3600")
+
+        normalized_symbol = symbol.strip().upper()
+        normalized_timeframe = timeframe.strip()
+
+        # Validate and canonicalize the interval for duplicate detection.
+        canonical_interval = normalize_timeframe(normalized_timeframe)
+        key = f"{trading_account_id}:{normalized_symbol}:{canonical_interval}"
+
+        if key in self.jobs:
+            raise ValueError("An automation job already exists for this account, symbol and timeframe")
+
         self.jobs[key] = AutomationJob(
             trading_account_id=trading_account_id,
-            symbol=symbol.upper(),
-            timeframe=timeframe,
+            symbol=normalized_symbol,
+            timeframe=normalized_timeframe,
             period=period,
             interval_seconds=interval_seconds,
         )
@@ -135,6 +167,7 @@ class AutomationEngine:
                     db=db,
                     account=account,
                     provider=self.paper_market_data,
+                    candle_provider=self.candle_data_provider,
                     symbol=job.symbol,
                     timeframe=job.timeframe,
                     period=job.period,

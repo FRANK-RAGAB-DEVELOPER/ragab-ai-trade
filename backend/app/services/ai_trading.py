@@ -184,9 +184,25 @@ async def run_ai_market_driven_paper_trade(
     quantity: Decimal | None = None,
     stop_loss: Decimal | None = None,
     min_confidence: float | None = None,
+    candle_provider=None,
 ) -> AutomationResult:
-    price = await provider.get_price(symbol)
-    history = provider.get_price_history(symbol)
+    if candle_provider is not None:
+        candles = await candle_provider.get_candles(
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=max(period, 15),
+        )
+        if len(candles) < max(period, 15):
+            raise ValueError(
+                f"Insufficient Twelve Data candles: "
+                f"received {len(candles)}, need at least {max(period, 15)}"
+            )
+
+        history = [candle.close for candle in candles]
+        price = candles[-1].close
+    else:
+        price = (await provider.get_price(symbol)).mid
+        history = provider.get_price_history(symbol)
 
     analysis = analyze_market_history(
         symbol=symbol,
@@ -217,7 +233,7 @@ async def run_ai_market_driven_paper_trade(
         account=account,
         symbol=symbol,
         timeframe=timeframe,
-        price=price.mid,
+        price=price,
         analysis=analysis,
         quantity=quantity,
         stop_loss=stop_loss,

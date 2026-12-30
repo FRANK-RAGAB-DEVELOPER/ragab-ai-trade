@@ -13,12 +13,14 @@ async def test_get_candles_parses_and_orders_data(monkeypatch):
         base_url="https://example.test",
     )
 
-    async def mock_request(self, path, params):
+    async def mock_request(self, path, params, headers=None):
         assert path == "/time_series"
         assert params["symbol"] == "XAU/USD"
         assert params["interval"] == "5min"
         assert params["outputsize"] == 3
-        assert params["apikey"] == "test-key"
+        assert params["timezone"] == "UTC"
+        assert "apikey" not in params
+        assert headers == {"Authorization": "apikey test-key"}
 
         return {
             "meta": {"symbol": "XAU/USD"},
@@ -125,7 +127,7 @@ async def test_request_raises_for_http_error(monkeypatch):
         async def __aexit__(self, exc_type, exc, tb):
             return False
 
-        async def get(self, url, params):
+        async def get(self, url, params, headers=None):
             return MockResponse()
 
     monkeypatch.setattr(
@@ -165,7 +167,7 @@ async def test_request_raises_for_api_error(monkeypatch):
         async def __aexit__(self, exc_type, exc, tb):
             return False
 
-        async def get(self, url, params):
+        async def get(self, url, params, headers=None):
             return MockResponse()
 
     monkeypatch.setattr(

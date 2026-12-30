@@ -1,12 +1,16 @@
 import hmac
+import httpx
+import re
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.analyzer import analyze_market_history
+from app.services.timeframes import normalize_timeframe
 from app.api.v1.dependencies import get_current_user
 from app.db.session import get_db
 from app.core.config import settings
@@ -53,6 +57,12 @@ class StartJobRequest(BaseModel):
     timeframe: str = Field(default="15m", min_length=1, max_length=10)
     period: int = Field(default=20, gt=0, le=200)
     interval_seconds: int = Field(default=300, ge=60, le=3600)
+
+    @field_validator("timeframe")
+    @classmethod
+    def validate_timeframe(cls, value: str) -> str:
+        normalize_timeframe(value)
+        return value.strip().upper()
 
 
 @router.post("/run")
@@ -237,6 +247,113 @@ async def run_market_driven_automation(
     }
 
 
+
+
+# ---------- Read-only Market Monitor ----------
+
+@router.get("/market-monitor/{symbol}")
+async def get_market_monitor(
+    symbol: str,
+    request: Request,
+    timeframe: str = Query(default="15m", min_length=1, max_length=10),
+    period: int = Query(default=20, ge=15, le=200),
+    current_user: User = Depends(get_current_user),
+):
+    """Fetch market candles and analyze them without executing trades."""
+
+    candle_provider = getattr(
+        request.app.state,
+        "candle_data_provider",
+        None,
+    )
+
+    if candle_provider is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Twelve Data market provider is not configured",
+        )
+
+    normalized_symbol = symbol.strip().upper()
+
+    if (
+        not normalized_symbol
+        or len(normalized_symbol) > 30
+        or re.fullmatch(r"[A-Z0-9]+(?:[/._-][A-Z0-9]+)*", normalized_symbol) is None
+    ):
+        raise HTTPException(status_code=422, detail="Invalid symbol")
+
+    try:
+        normalize_timeframe(timeframe)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    try:
+        candles = await candle_provider.get_candles(
+            symbol=normalized_symbol,
+            timeframe=timeframe,
+            limit=max(period, 20),
+        )
+
+        if len(candles) < max(period, 15):
+            raise HTTPException(
+                status_code=502,
+                detail="Not enough market candles for analysis",
+            )
+
+        analysis = analyze_market_history(
+            symbol=normalized_symbol,
+            timeframe=timeframe,
+            prices=[candle.close for candle in candles],
+            period=period,
+        )
+
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(
+            status_code=502,
+            detail="Market data retrieval or analysis failed",
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unexpected internal market monitor failure",
+        )
+
+    latest = candles[-1]
+
+    return {
+        "symbol": normalized_symbol,
+        "timeframe": timeframe,
+        "source": "Twelve Data",
+        "execution": "read_only",
+        "latest": {
+            "timestamp": latest.timestamp.isoformat(),
+            "open": str(latest.open),
+            "high": str(latest.high),
+            "low": str(latest.low),
+            "close": str(latest.close),
+        },
+        "analysis": {
+            "signal": analysis.signal,
+            "confidence": analysis.confidence,
+            "reason": analysis.reason,
+            "rsi": analysis.rsi,
+            "trend": analysis.trend,
+            "volatility": analysis.volatility,
+        },
+        "candles": [
+            {
+                "timestamp": candle.timestamp.isoformat(),
+                "open": str(candle.open),
+                "high": str(candle.high),
+                "low": str(candle.low),
+                "close": str(candle.close),
+            }
+            for candle in candles[-50:]
+        ],
+    }
+
 # ---------- Continuous Automation Control ----------
 
 @router.post("/jobs/start")
@@ -259,13 +376,16 @@ async def start_automation_job(
         raise HTTPException(status_code=404, detail="Paper trading account not found")
 
     engine: AutomationEngine = request.app.state.automation_engine
-    key = engine.add_job(
-        trading_account_id=payload.trading_account_id,
-        symbol=payload.symbol,
-        timeframe=payload.timeframe,
-        period=payload.period,
-        interval_seconds=payload.interval_seconds,
-    )
+    try:
+        key = engine.add_job(
+            trading_account_id=payload.trading_account_id,
+            symbol=payload.symbol,
+            timeframe=payload.timeframe,
+            period=payload.period,
+            interval_seconds=payload.interval_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     return {"status": "started", "job_key": key}
 

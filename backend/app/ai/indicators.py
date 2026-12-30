@@ -67,8 +67,14 @@ def relative_strength_index(
         avg_gain = ((avg_gain * (period - 1)) + gains[i]) / Decimal(period)
         avg_loss = ((avg_loss * (period - 1)) + losses[i]) / Decimal(period)
 
+    if avg_gain == 0 and avg_loss == 0:
+        return Decimal("50.00")
+
     if avg_loss == 0:
         return Decimal("100")
+
+    if avg_gain == 0:
+        return Decimal("0.00")
 
     rs = avg_gain / avg_loss
     rsi = Decimal("100") - (Decimal("100") / (Decimal("1") + rs))

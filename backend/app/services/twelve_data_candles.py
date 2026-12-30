@@ -43,8 +43,9 @@ class TwelveDataCandleProvider:
                 "symbol": self._normalize_symbol(symbol),
                 "interval": interval,
                 "outputsize": limit,
-                "apikey": self.api_key,
+                "timezone": "UTC",
             },
+            headers={"Authorization": f"apikey {self.api_key}"},
         )
 
         values = data.get("values")
@@ -63,13 +64,14 @@ class TwelveDataCandleProvider:
         self,
         path: str,
         params: dict[str, Any],
+        headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
 
         async with httpx.AsyncClient(
             timeout=self.timeout_seconds
         ) as client:
-            response = await client.get(url, params=params)
+            response = await client.get(url, params=params, headers=headers)
 
         response.raise_for_status()
 
