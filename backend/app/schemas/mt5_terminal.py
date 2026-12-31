@@ -1,4 +1,6 @@
 from datetime import datetime
+from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,3 +30,20 @@ class MT5TerminalResponse(BaseModel):
 class MT5TerminalCreated(MT5TerminalResponse):
     access_token: str
     token_type: str = "bearer"
+
+
+class MT5TerminalStatusReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    connection_status: Literal["connected", "disconnected"]
+    account_trade_mode: Literal["demo"]
+
+    broker_server: str | None = Field(default=None, min_length=1, max_length=150)
+    account_currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+    account_balance: Decimal = Field(ge=0, le=1000000000000)
+    account_equity: Decimal = Field(ge=0, le=1000000000000)
+    account_margin: Decimal = Field(ge=0, le=1000000000000)
+    account_free_margin: Decimal = Field(ge=0, le=1000000000000)
+
+    terminal_version: str = Field(min_length=1, max_length=50)
