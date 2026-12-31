@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1.routes import auth, paper_trading, positions, ai, risk_settings, automation, trading_accounts
+from app.api.v1.routes import auth, paper_trading, positions, ai, risk_settings, automation, trading_accounts, mt5
 
 api_router = APIRouter()
 
@@ -29,3 +29,5 @@ api_router.include_router(
 api_router.include_router(automation.router, prefix="/automation", tags=["automation"])
 
 api_router.include_router(trading_accounts.router, prefix="/trading-accounts", tags=["trading accounts"])
+
+api_router.include_router(mt5.router, prefix="/mt5", tags=["MT5"])

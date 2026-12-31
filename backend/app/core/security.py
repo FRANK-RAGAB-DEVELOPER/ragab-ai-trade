@@ -35,3 +35,21 @@ def create_access_token(subject: str) -> str:
         settings.jwt_secret_key,
         algorithm=settings.jwt_algorithm,
     )
+
+
+def generate_mt5_terminal_token() -> str:
+    import secrets
+    return secrets.token_urlsafe(48)
+
+
+def hash_mt5_terminal_token(token: str) -> str:
+    import hashlib
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def verify_mt5_terminal_token(token: str, token_hash: str) -> bool:
+    import hmac
+    import hashlib
+
+    calculated_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(calculated_hash, token_hash)

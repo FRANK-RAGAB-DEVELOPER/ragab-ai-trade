@@ -1,0 +1,133 @@
+from datetime import datetime, timezone
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.v1.dependencies import get_current_user
+from app.api.v1.mt5_dependencies import get_authenticated_mt5_terminal
+from app.core.security import (
+    generate_mt5_terminal_token,
+    hash_mt5_terminal_token,
+)
+from app.db.session import get_db
+from app.models.mt5_terminal import MT5Terminal
+from app.models.trading_account import TradingAccount
+from app.models.user import User
+from app.schemas.mt5_terminal import (
+    MT5TerminalCreate,
+    MT5TerminalCreated,
+    MT5TerminalResponse,
+)
+
+router = APIRouter()
+
+
+@router.post(
+    "/register",
+    response_model=MT5TerminalCreated,
+    status_code=status.HTTP_201_CREATED,
+)
+async def register_mt5_terminal(
+    payload: MT5TerminalCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(TradingAccount).where(
+            TradingAccount.id == payload.trading_account_id,
+            TradingAccount.user_id == current_user.id,
+            TradingAccount.is_active.is_(True),
+        )
+    )
+    account = result.scalar_one_or_none()
+
+    if account is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Active trading account not found",
+        )
+
+    if account.mode != "paper":
+        raise HTTPException(
+            status_code=403,
+            detail="Only paper accounts can be registered at this stage",
+        )
+
+    token = generate_mt5_terminal_token()
+
+    terminal = MT5Terminal(
+        user_id=current_user.id,
+        trading_account_id=account.id,
+        terminal_name=payload.terminal_name.strip(),
+        broker_name=payload.broker_name,
+        broker_account_id=payload.broker_account_id,
+        token_hash=hash_mt5_terminal_token(token),
+        is_active=True,
+        is_revoked=False,
+    )
+
+    db.add(terminal)
+    await db.commit()
+    await db.refresh(terminal)
+
+    terminal_data = MT5TerminalResponse.model_validate(terminal).model_dump()
+    return MT5TerminalCreated(**terminal_data, access_token=token)
+
+
+@router.get(
+    "/terminals",
+    response_model=list[MT5TerminalResponse],
+)
+async def list_mt5_terminals(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(MT5Terminal)
+        .where(MT5Terminal.user_id == current_user.id)
+        .order_by(MT5Terminal.created_at.desc())
+    )
+    return result.scalars().all()
+
+
+@router.post("/terminals/{terminal_id}/revoke")
+async def revoke_mt5_terminal(
+    terminal_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(MT5Terminal).where(
+            MT5Terminal.id == terminal_id,
+            MT5Terminal.user_id == current_user.id,
+        )
+    )
+    terminal = result.scalar_one_or_none()
+
+    if terminal is None:
+        raise HTTPException(status_code=404, detail="Terminal not found")
+
+    terminal.is_active = False
+    terminal.is_revoked = True
+
+    await db.commit()
+
+    return {
+        "message": "MT5 terminal revoked",
+        "terminal_id": str(terminal.id),
+    }
+
+
+@router.post("/heartbeat")
+async def mt5_heartbeat(
+    terminal: MT5Terminal = Depends(get_authenticated_mt5_terminal),
+):
+    return {
+        "terminal_id": str(terminal.id),
+        "terminal_name": terminal.terminal_name,
+        "last_seen_at": datetime.now(timezone.utc),
+        "authenticated": True,
+        "execution_enabled": False,
+    }
