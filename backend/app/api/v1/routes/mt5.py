@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -20,6 +20,7 @@ from app.schemas.mt5_terminal import (
     MT5TerminalCreated,
     MT5TerminalResponse,
     MT5TerminalStatusReport,
+    MT5TerminalMonitoringResponse,
 )
 
 router = APIRouter()
@@ -169,3 +170,63 @@ async def report_mt5_terminal_status(
         "authenticated": True,
         "execution_enabled": False,
     }
+
+
+@router.get(
+    "/terminals/status",
+    response_model=list[MT5TerminalMonitoringResponse],
+)
+async def monitor_mt5_terminals(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(
+        select(MT5Terminal)
+        .where(MT5Terminal.user_id == current_user.id)
+        .order_by(MT5Terminal.created_at.desc())
+    )
+    terminals = result.scalars().all()
+
+    now = datetime.now(timezone.utc)
+    monitored_terminals = []
+
+    for terminal in terminals:
+        if terminal.is_revoked or not terminal.is_active:
+            monitoring_status = "revoked"
+        elif terminal.last_seen_at is None:
+            monitoring_status = "never_connected"
+        else:
+            last_seen_at = terminal.last_seen_at
+            if last_seen_at.tzinfo is None:
+                last_seen_at = last_seen_at.replace(tzinfo=timezone.utc)
+
+            monitoring_status = (
+                "connected"
+                if now - last_seen_at <= timedelta(seconds=90)
+                else "disconnected"
+            )
+
+        monitored_terminals.append(
+            MT5TerminalMonitoringResponse(
+                id=terminal.id,
+                trading_account_id=terminal.trading_account_id,
+                terminal_name=terminal.terminal_name,
+                broker_name=terminal.broker_name,
+                broker_account_id=terminal.broker_account_id,
+                monitoring_status=monitoring_status,
+                last_seen_at=terminal.last_seen_at,
+                connection_status=terminal.connection_status,
+                status_reported_at=terminal.status_reported_at,
+                account_trade_mode=terminal.account_trade_mode,
+                broker_server=terminal.broker_server,
+                account_currency=terminal.account_currency,
+                account_balance=terminal.account_balance,
+                account_equity=terminal.account_equity,
+                account_margin=terminal.account_margin,
+                account_free_margin=terminal.account_free_margin,
+                terminal_version=terminal.terminal_version,
+                execution_enabled=False,
+            )
+        )
+
+    return monitored_terminals
