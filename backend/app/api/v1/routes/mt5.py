@@ -19,6 +19,7 @@ from app.schemas.mt5_terminal import (
     MT5TerminalCreate,
     MT5TerminalCreated,
     MT5TerminalResponse,
+    MT5TerminalStatusReport,
 )
 
 router = APIRouter()
@@ -128,6 +129,43 @@ async def mt5_heartbeat(
         "terminal_id": str(terminal.id),
         "terminal_name": terminal.terminal_name,
         "last_seen_at": datetime.now(timezone.utc),
+        "authenticated": True,
+        "execution_enabled": False,
+    }
+
+
+@router.post("/status")
+async def report_mt5_terminal_status(
+    payload: MT5TerminalStatusReport,
+    db: AsyncSession = Depends(get_db),
+    terminal: MT5Terminal = Depends(get_authenticated_mt5_terminal),
+):
+    terminal.connection_status = payload.connection_status
+    terminal.account_trade_mode = payload.account_trade_mode
+    terminal.broker_server = payload.broker_server
+    terminal.account_currency = payload.account_currency
+    terminal.account_balance = payload.account_balance
+    terminal.account_equity = payload.account_equity
+    terminal.account_margin = payload.account_margin
+    terminal.account_free_margin = payload.account_free_margin
+    terminal.terminal_version = payload.terminal_version
+    terminal.status_reported_at = datetime.now(timezone.utc)
+
+    await db.commit()
+    await db.refresh(terminal)
+
+    return {
+        "terminal_id": str(terminal.id),
+        "connection_status": terminal.connection_status,
+        "account_trade_mode": terminal.account_trade_mode,
+        "broker_server": terminal.broker_server,
+        "account_currency": terminal.account_currency,
+        "account_balance": terminal.account_balance,
+        "account_equity": terminal.account_equity,
+        "account_margin": terminal.account_margin,
+        "account_free_margin": terminal.account_free_margin,
+        "terminal_version": terminal.terminal_version,
+        "status_reported_at": terminal.status_reported_at,
         "authenticated": True,
         "execution_enabled": False,
     }

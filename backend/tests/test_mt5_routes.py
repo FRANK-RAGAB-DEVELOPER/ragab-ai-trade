@@ -219,3 +219,105 @@ def test_mt5_terminal_can_be_revoked_by_owner(monkeypatch):
     finally:
         app.dependency_overrides.pop(get_db, None)
         app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_mt5_status_report_accepts_demo_account(monkeypatch):
+    from app.api.v1.mt5_dependencies import get_authenticated_mt5_terminal
+    from app.db.session import get_db
+
+    terminal = SimpleNamespace(id=uuid4())
+
+    class FakeDatabase:
+        async def commit(self):
+            pass
+
+        async def refresh(self, obj):
+            pass
+
+    async def override_get_db():
+        yield FakeDatabase()
+
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_authenticated_mt5_terminal,
+        lambda: terminal,
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
+
+    payload = {
+        "connection_status": "connected",
+        "account_trade_mode": "demo",
+        "broker_server": "Demo-Server",
+        "account_currency": "USD",
+        "account_balance": 100.00,
+        "account_equity": 105.00,
+        "account_margin": 10.00,
+        "account_free_margin": 95.00,
+        "terminal_version": "5.0",
+    }
+
+    try:
+        response = TestClient(app).post(
+            "/api/v1/mt5/status",
+            json=payload,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["authenticated"] is True
+        assert data["execution_enabled"] is False
+        assert data["account_trade_mode"] == "demo"
+        assert data["account_currency"] == "USD"
+        assert data["account_balance"] == 100
+        assert terminal.status_reported_at is not None
+    finally:
+        app.dependency_overrides.pop(
+            get_authenticated_mt5_terminal, None
+        )
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_mt5_status_report_rejects_real_account_mode(monkeypatch):
+    from app.api.v1.mt5_dependencies import get_authenticated_mt5_terminal
+    from app.db.session import get_db
+
+    terminal = SimpleNamespace(id=uuid4())
+
+    class FakeDatabase:
+        async def commit(self):
+            raise AssertionError("Invalid report must not be saved")
+
+    async def override_get_db():
+        yield FakeDatabase()
+
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_authenticated_mt5_terminal,
+        lambda: terminal,
+    )
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
+
+    payload = {
+        "connection_status": "connected",
+        "account_trade_mode": "real",
+        "broker_server": "Broker-Server",
+        "account_currency": "USD",
+        "account_balance": 100,
+        "account_equity": 100,
+        "account_margin": 0,
+        "account_free_margin": 100,
+        "terminal_version": "5.0",
+    }
+
+    try:
+        response = TestClient(app).post(
+            "/api/v1/mt5/status",
+            json=payload,
+        )
+
+        assert response.status_code == 422
+    finally:
+        app.dependency_overrides.pop(
+            get_authenticated_mt5_terminal, None
+        )
+        app.dependency_overrides.pop(get_db, None)

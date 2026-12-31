@@ -1,7 +1,8 @@
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Numeric, String, func
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,8 +29,10 @@ class MT5Terminal(Base):
     broker_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     broker_account_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+
     last_seen_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
@@ -37,4 +40,46 @@ class MT5Terminal(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
+    )
+
+    # MT5 connection and account status
+    connection_status: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+    account_trade_mode: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+    )
+    broker_server: Mapped[str | None] = mapped_column(
+        String(150),
+        nullable=True,
+    )
+    account_currency: Mapped[str | None] = mapped_column(
+        String(10),
+        nullable=True,
+    )
+    account_balance: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8),
+        nullable=True,
+    )
+    account_equity: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8),
+        nullable=True,
+    )
+    account_margin: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8),
+        nullable=True,
+    )
+    account_free_margin: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 8),
+        nullable=True,
+    )
+    terminal_version: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+    )
+    status_reported_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
