@@ -47,3 +47,33 @@ class MT5TerminalStatusReport(BaseModel):
     account_free_margin: Decimal = Field(ge=0, le=1000000000000)
 
     terminal_version: str = Field(min_length=1, max_length=50)
+
+
+class MT5TerminalMonitoringResponse(BaseModel):
+    id: UUID
+    trading_account_id: UUID
+    terminal_name: str
+    broker_name: str | None
+    broker_account_id: str | None
+
+    monitoring_status: Literal[
+        "connected",
+        "disconnected",
+        "never_connected",
+        "revoked",
+    ]
+
+    last_seen_at: datetime | None
+    connection_status: str | None
+    status_reported_at: datetime | None
+
+    account_trade_mode: str | None
+    broker_server: str | None
+    account_currency: str | None
+    account_balance: Decimal | None
+    account_equity: Decimal | None
+    account_margin: Decimal | None
+    account_free_margin: Decimal | None
+    terminal_version: str | None
+
+    execution_enabled: Literal[False] = False

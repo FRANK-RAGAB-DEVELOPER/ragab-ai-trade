@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -321,3 +321,109 @@ def test_mt5_status_report_rejects_real_account_mode(monkeypatch):
             get_authenticated_mt5_terminal, None
         )
         app.dependency_overrides.pop(get_db, None)
+
+
+def test_mt5_terminal_monitoring_statuses_and_user_isolation(monkeypatch):
+    from app.api.v1.dependencies import get_current_user
+    from app.db.session import get_db
+
+    user_id = uuid4()
+    other_user_id = uuid4()
+    now = datetime.now(timezone.utc)
+
+    user = SimpleNamespace(id=user_id, is_active=True)
+
+    def make_terminal(
+        owner_id,
+        name,
+        last_seen_at=None,
+        is_active=True,
+        is_revoked=False,
+    ):
+        return SimpleNamespace(
+            id=uuid4(),
+            user_id=owner_id,
+            trading_account_id=uuid4(),
+            terminal_name=name,
+            broker_name="Demo Broker",
+            broker_account_id="123456",
+            is_active=is_active,
+            is_revoked=is_revoked,
+            last_seen_at=last_seen_at,
+            connection_status="connected",
+            status_reported_at=now,
+            account_trade_mode="demo",
+            broker_server="Demo-Server",
+            account_currency="USD",
+            account_balance=100.0,
+            account_equity=100.0,
+            account_margin=0.0,
+            account_free_margin=100.0,
+            terminal_version="500",
+        )
+
+    terminals = [
+        make_terminal(user_id, "Connected MT5", now),
+        make_terminal(
+            user_id,
+            "Disconnected MT5",
+            now - timedelta(minutes=5),
+        ),
+        make_terminal(user_id, "Never Connected MT5"),
+        make_terminal(
+            user_id,
+            "Revoked MT5",
+            now,
+            is_active=False,
+            is_revoked=True,
+        ),
+        make_terminal(other_user_id, "Other User MT5", now),
+    ]
+
+    class FakeResult:
+        def __init__(self, items):
+            self.items = items
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return self.items
+
+    class FakeDatabase:
+        async def execute(self, statement):
+            compiled = statement.compile()
+            assert user_id in compiled.params.values()
+
+            return FakeResult(
+                [terminal for terminal in terminals
+                 if terminal.user_id == user_id]
+            )
+
+    async def override_get_db():
+        yield FakeDatabase()
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: user)
+
+    try:
+        response = TestClient(app).get("/api/v1/mt5/terminals/status")
+
+        assert response.status_code == 200
+
+        data = response.json()
+        statuses = {item["terminal_name"]: item for item in data}
+
+        assert len(data) == 4
+        assert "Other User MT5" not in statuses
+
+        assert statuses["Connected MT5"]["monitoring_status"] == "connected"
+        assert statuses["Disconnected MT5"]["monitoring_status"] == "disconnected"
+        assert statuses["Never Connected MT5"]["monitoring_status"] == "never_connected"
+        assert statuses["Revoked MT5"]["monitoring_status"] == "revoked"
+
+        assert all(item["execution_enabled"] is False for item in data)
+
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_current_user, None)
